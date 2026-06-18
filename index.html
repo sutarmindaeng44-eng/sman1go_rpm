@@ -1,0 +1,1365 @@
+```react
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Home, FileText, LayoutTemplate, Settings, History, 
+  HelpCircle, User, Cpu, RefreshCw, Save, Eye, 
+  Download, Printer, CheckCircle2, ChevronRight,
+  BookOpen, School, GraduationCap, Clock, FileCheck, FileImage,
+  FileDown, Share2, Globe, ArrowRight, X, AlertCircle, Info, Link2, Copy
+} from 'lucide-react';
+
+// --- FIREBASE IMPORTS ---
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+
+// --- CONFIGURATION & CONSTANTS ---
+const APP_INFO = {
+  name: "AI Generator Web RPP Pembelajaran Mendalam (RPP-PM)",
+  subtitle: "Generator Cerdas Penyusun RPP Pembelajaran Mendalam Berbasis AI sesuai BSKAP Nomor 46 Tahun 2025",
+  school: "SMAN 1 Mauponggo",
+  principal: "Ferdinandus Laki Nuwa, S.Pd",
+  creator: "Sutarmin Daeng, S.Pd",
+  year: "2026/2027",
+  copyright: "© 2026 AI Generator RPP Pembelajaran Mendalam"
+};
+
+const DIMENSI_PROFIL = [
+  "Keimanan dan Ketakwaan", "Kewargaan", "Penalaran Kritis", 
+  "Kreativitas", "Kolaborasi", "Kemandirian", "Komunikasi", "Kesehatan"
+];
+
+const MODEL_PEMBELAJARAN = [
+  "Problem Based Learning (PBL)", "Project Based Learning (PjBL)",
+  "Discovery Learning", "Inquiry Learning", "Cooperative Learning",
+  "Case Based Learning", "Deep Learning", "Blended Learning"
+];
+
+// --- FIREBASE INITIALIZATION ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+// --- AI INTEGRATION (GEMINI API) ---
+const apiKey = "AQ.Ab8RN6KuwdkywlPwC17lIxWANXkxdrc_WfK0FHy0iVH4j3WCfQ"; // API Key disuntikkan oleh environment
+
+const generateRPP = async (formData, retryCount = 0) => {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+  
+  const systemInstruction = `Anda adalah Asisten AI Ahli Pendidikan yang bertugas menyusun Rencana Pelaksanaan Pembelajaran (RPP) Pembelajaran Mendalam (Deep Learning). 
+Penyusunan RPP ini harus merujuk pada BSKAP Nomor 46 Tahun 2025.
+Terapkan tiga prinsip utama: 1) Berkesadaran (peserta didik paham tujuan & manfaat), 2) Bermakna (terkait kehidupan nyata), 3) Menggembirakan (aktif, kolaboratif, menyenangkan).
+Hasilkan output HANYA dalam format JSON dengan struktur berikut persis:
+{
+  "identifikasi_peserta_didik": { "usia": "", "karakteristik": "", "kebutuhan": "", "kesiapan": "", "minat": "", "profil_digital": "", "latar_belakang": "", "gaya_belajar": "" },
+  "materi_pembelajaran": { "konsep_dasar": "", "konsep_inti": "", "pengembangan_konsep": "", "analisis": "", "penerapan_nyata": "" },
+  "karakteristik_peserta_didik": "",
+  "desain_pembelajaran": { "lintas_disiplin": "", "tujuan": "", "topik": "", "praktik_pedagogis": "", "metode": "", "kemitraan": "", "lingkungan": "", "pemanfaatan_digital": "", "media": "" },
+  "kegiatan_pendahuluan": ["langkah1", "langkah2", "... (minimal 8 langkah)"],
+  "kegiatan_inti": [ { "sintaks": "", "aktivitas_guru": "", "aktivitas_siswa": "", "media": "", "asesmen": "" } ],
+  "kegiatan_penutup": { "aktivitas_guru": ["..."], "aktivitas_siswa": ["..."] },
+  "asesmen": { "awal": "", "proses": "", "akhir": "", "instrumen": "", "rubrik": "", "teknik": "", "indikator": "", "skor": "", "predikat": "", "kktp": "" },
+  "tindak_lanjut": { "remedial": ["..."], "pengayaan": ["..."] }
+}`;
+
+  const promptText = `Buat RPP berdasarkan data berikut:
+Mata Pelajaran: ${formData.mapel}
+Fase/Kelas/Semester: ${formData.fase} / ${formData.kelas} / ${formData.semester}
+Alokasi Waktu: ${formData.waktu}
+Capaian Pembelajaran: ${formData.cp}
+Tujuan Pembelajaran: ${formData.tp}
+Dimensi Profil Lulusan: ${formData.dimensi.join(", ")}
+Model Pembelajaran: ${formData.model}`;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: promptText }] }],
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        generationConfig: { responseMimeType: "application/json" }
+      })
+    });
+
+    if (!response.ok) throw new Error("API Error");
+    const data = await response.json();
+    return JSON.parse(data.candidates[0].content.parts[0].text);
+  } catch (error) {
+    if (retryCount < 5) {
+      const delay = Math.pow(2, retryCount) * 1000;
+      await new Promise(res => setTimeout(res, delay));
+      return generateRPP(formData, retryCount + 1);
+    }
+    throw new Error("Gagal menghasilkan RPP setelah beberapa kali percobaan. Silakan coba lagi.");
+  }
+};
+
+
+// --- MAIN COMPONENT ---
+export default function App() {
+  const [activeTab, setActiveTab] = useState('beranda');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isExportingPDF, setIsExportingPDF] = useState(false);
+  const [isSavingCloud, setIsSavingCloud] = useState(false);
+  const [generatedData, setGeneratedData] = useState(null);
+  
+  // Firebase & Deep Linking State
+  const [user, setUser] = useState(null);
+  const [publicRPPs, setPublicRPPs] = useState([]);
+  const [shareLink, setShareLink] = useState('');
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [isLoadingShared, setIsLoadingShared] = useState(false);
+  
+  // Custom Toast Notification State
+  const [toast, setToast] = useState({ show: false, message: '', type: 'info' });
+
+  const [formData, setFormData] = useState({
+    guru: '', mapel: '', kelas: 'X', semester: 'Ganjil', fase: 'E',
+    waktu: '2 x 45 Menit', cp: '', tp: '',
+    dimensi: [], model: MODEL_PEMBELAJARAN[0]
+  });
+
+  // --- SHOW TOAST HELPER ---
+  const triggerToast = (message, type = 'info') => {
+    setToast({ show: true, message, type });
+    setTimeout(() => {
+      setToast(prev => ({ ...prev, show: false }));
+    }, 4000);
+  };
+
+  // --- FIREBASE AUTHENTICATION & DEEP LINK DETECTOR ---
+  useEffect(() => {
+    const initAuthAndLoadShare = async () => {
+      try {
+        let loggedInUser;
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          const credentials = await signInWithCustomToken(auth, __initial_auth_token);
+          loggedInUser = credentials.user;
+        } else {
+          const credentials = await signInAnonymously(auth);
+          loggedInUser = credentials.user;
+        }
+        setUser(loggedInUser);
+
+        // Cek apakah ada parameter 'share' di URL (Deep Link)
+        const params = new URLSearchParams(window.location.search);
+        const sharedId = params.get('share');
+        if (sharedId && loggedInUser) {
+          setIsLoadingShared(true);
+          triggerToast("Mendeteksi tautan berbagi, mengunduh data...", "info");
+          
+          // Ambil RPP spesifik berdasarkan ID dari database (RULE 1 & RULE 2)
+          const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'rpp_documents', sharedId);
+          const docSnap = await getDoc(docRef);
+          
+          if (docSnap.exists()) {
+            const data = docSnap.data();
+            setFormData(data.formData);
+            setGeneratedData(data.rppData);
+            setActiveTab('preview');
+            triggerToast(`RPP ${data.mapel} buatan ${data.authorName} berhasil dimuat!`, "success");
+          } else {
+            triggerToast("RPP yang Anda cari tidak ditemukan atau sudah dihapus.", "error");
+          }
+          setIsLoadingShared(false);
+        }
+      } catch (error) {
+        console.error("Auth / Load share error:", error);
+        triggerToast("Gagal menyambungkan ke jaringan awan aman.", "error");
+        setIsLoadingShared(false);
+      }
+    };
+    
+    initAuthAndLoadShare();
+
+    const unsubscribe = onAuthStateChanged(auth, (usr) => {
+      if (usr) setUser(usr);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // --- FIRESTORE DATA LISTENER (PUBLIC REAL-TIME LIST) ---
+  useEffect(() => {
+    if (!user) return;
+
+    // RULE 1: Menggunakan strict path publik
+    const publicCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'rpp_documents');
+
+    const unsubscribe = onSnapshot(publicCollectionRef, 
+      (snapshot) => {
+        const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        // RULE 2: Urutkan manual di memori (menghindari compound query)
+        docs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        setPublicRPPs(docs);
+      },
+      (error) => {
+        console.error("Firestore snapshot error:", error);
+        triggerToast("Gagal menyinkronkan daftar galeri.", "error");
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleInputChange = (e) => {
+    const { name, value } = e.target;
+    setFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  const handleCheckboxChange = (dimensi) => {
+    setFormData(prev => ({
+      ...prev,
+      dimensi: prev.dimensi.includes(dimensi) 
+        ? prev.dimensi.filter(d => d !== dimensi)
+        : [...prev.dimensi, dimensi]
+    }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (formData.dimensi.length === 0) {
+      triggerToast("Pilih minimal 1 Dimensi Profil Lulusan!", "warning");
+      return;
+    }
+    setIsGenerating(true);
+    try {
+      const result = await generateRPP(formData);
+      setGeneratedData(result);
+      setActiveTab('preview');
+      triggerToast("RPP Pembelajaran Mendalam berhasil dibuat!", "success");
+    } catch (error) {
+      triggerToast(error.message, "error");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleReset = () => {
+    setFormData({
+      guru: '', mapel: '', kelas: 'X', semester: 'Ganjil', fase: 'E',
+      waktu: '2 x 45 Menit', cp: '', tp: '', dimensi: [], model: MODEL_PEMBELAJARAN[0]
+    });
+    setGeneratedData(null);
+    triggerToast("Formulir berhasil dikosongkan.");
+  };
+
+  // --- GENERATE SHAREABLE LINK ---
+  const handleGenerateShareLink = async () => {
+    if (!user) {
+      triggerToast("Menghubungkan ke server awan...", "info");
+      return;
+    }
+    if (!generatedData) {
+      triggerToast("Belum ada RPP yang dihasilkan.", "warning");
+      return;
+    }
+
+    setIsSavingCloud(true);
+    try {
+      // RULE 1: Menggunakan path publik yang ketat
+      const publicCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', 'rpp_documents');
+      
+      const docId = `rpp_${crypto.randomUUID()}`;
+      const docRef = doc(publicCollectionRef, docId);
+
+      const payload = {
+        id: docId,
+        authorId: user.uid,
+        authorName: formData.guru || "Guru SMAN 1 Mauponggo",
+        mapel: formData.mapel,
+        kelas: formData.kelas,
+        semester: formData.semester,
+        fase: formData.fase,
+        model: formData.model,
+        waktu: formData.waktu,
+        formData: formData,
+        rppData: generatedData,
+        createdAt: Date.now()
+      };
+
+      await setDoc(docRef, payload);
+      
+      // Susun tautan yang bisa dibagikan langsung
+      const generatedLink = `${window.location.origin}${window.location.pathname}?share=${docId}`;
+      setShareLink(generatedLink);
+      setShowShareModal(true);
+      triggerToast("Tautan berbagi berhasil dibuat!", "success");
+    } catch (error) {
+      console.error("Error creating share link:", error);
+      triggerToast("Gagal membuat tautan berbagi. Periksa internet Anda.", "error");
+    } finally {
+      setIsSavingCloud(false);
+    }
+  };
+
+  // Menyalin tautan menggunakan fallback execCommand untuk kompatibilitas iframe
+  const handleCopyLink = () => {
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = shareLink;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      triggerToast("Tautan berhasil disalin ke papan klip!", "success");
+    } catch (err) {
+      triggerToast("Gagal menyalin tautan secara otomatis.", "error");
+    }
+  };
+
+  // Memuat RPP dari Galeri Publik ke Layar Pratinjau
+  const handleLoadRPP = (rpp) => {
+    setFormData(rpp.formData);
+    setGeneratedData(rpp.rppData);
+    setActiveTab('preview');
+    triggerToast(`Memuat RPP ${rpp.mapel} buatan ${rpp.authorName}.`, "success");
+  };
+
+  // --- EXPORT & PRINT FUNCTIONS ---
+  const handlePrint = () => window.print();
+
+  const handleExportDoc = () => {
+    if (!generatedData) return;
+    const rpp = generatedData;
+
+    const htmlHead = `
+      <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+      <head>
+        <meta charset='utf-8'>
+        <title>RPP Pembelajaran Mendalam - ${formData.mapel}</title>
+        <!--[if gte mso 9]>
+        <xml>
+          <w:WordDocument>
+            <w:View>Print</w:View>
+            <w:Zoom>100</w:Zoom>
+            <w:DoNotOptimizeForBrowser/>
+          </w:WordDocument>
+        </xml>
+        <![endif]-->
+        <style>
+          @page {
+            size: 21cm 29.7cm; /* A4 */
+            margin: 2.5cm 2cm 2.5cm 2cm;
+          }
+          body {
+            font-family: 'Segoe UI', Calibri, Arial, sans-serif;
+            font-size: 11pt;
+            line-height: 1.5;
+            color: #334155;
+          }
+          h1, h2, h3, h4 {
+            color: #1e3a8a; /* Navy Blue */
+            font-family: 'Segoe UI', Arial, sans-serif;
+          }
+          .cover-title {
+            font-size: 24pt;
+            font-weight: bold;
+            color: #1e3a8a;
+            text-transform: uppercase;
+            margin-bottom: 5px;
+          }
+          .cover-subtitle {
+            font-size: 16pt;
+            color: #475569;
+            margin-bottom: 20px;
+          }
+          .badge {
+            background-color: #059669; /* Emerald Green */
+            color: #ffffff;
+            padding: 6px 15px;
+            font-weight: bold;
+            border-radius: 20px;
+            display: inline-block;
+            font-size: 12pt;
+          }
+          .info-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 30px 0;
+            background-color: #f8fafc;
+            border: 1px solid #cbd5e1;
+          }
+          .info-table td {
+            padding: 10px 15px;
+            border-bottom: 1px solid #e2e8f0;
+            font-size: 11pt;
+          }
+          .section-header {
+            background-color: #1e3a8a;
+            color: #ffffff;
+            font-size: 12pt;
+            font-weight: bold;
+            padding: 8px 15px;
+            margin-top: 30px;
+            margin-bottom: 15px;
+            text-transform: uppercase;
+            border-radius: 0 10px 10px 0;
+          }
+          .sub-section-title {
+            font-size: 11pt;
+            font-weight: bold;
+            color: #1e3a8a;
+            border-bottom: 2px solid #cbd5e1;
+            padding-bottom: 3px;
+            margin-top: 20px;
+            margin-bottom: 10px;
+          }
+          table.data-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+          }
+          table.data-table th {
+            background-color: #eff6ff;
+            color: #1e3a8a;
+            font-weight: bold;
+            border: 1px solid #cbd5e1;
+            padding: 8px;
+            font-size: 10pt;
+            text-align: left;
+          }
+          table.data-table td {
+            border: 1px solid #cbd5e1;
+            padding: 8px;
+            font-size: 10pt;
+            vertical-align: top;
+          }
+          .list-item {
+            margin-bottom: 4px;
+          }
+          .footer-text {
+            font-size: 9pt;
+            color: #64748b;
+            text-align: center;
+            margin-top: 50px;
+          }
+          .split-grid {
+            width: 100%;
+          }
+          .split-grid td {
+            width: 50%;
+            vertical-align: top;
+            padding: 10px;
+          }
+          .box-remedial {
+            border: 1px solid #fecaca;
+            background-color: #fef2f2;
+            padding: 12px;
+            border-radius: 6px;
+          }
+          .box-pengayaan {
+            border: 1px solid #a7f3d0;
+            background-color: #ecfdf5;
+            padding: 12px;
+            border-radius: 6px;
+          }
+          .signature-table {
+            width: 100%;
+            margin-top: 50px;
+          }
+          .signature-table td {
+            width: 50%;
+            text-align: center;
+            font-size: 11pt;
+          }
+        </style>
+      </head>
+      <body>
+    `;
+
+    const htmlBody = `
+      <!-- COVER PAGE -->
+      <div style="text-align: center; padding-top: 50px;">
+        <div style="font-size: 40pt; color: #1e3a8a; margin-bottom: 20px;">📘</div>
+        <div class="cover-title">Rencana Pelaksanaan Pembelajaran</div>
+        <div class="cover-subtitle">(RPP)</div>
+        <div class="badge">PEMBELAJARAN MENDALAM</div>
+        
+        <table class="info-table">
+          <tr><td style="font-weight: bold; width: 35%;">Sekolah</td><td>: ${APP_INFO.school}</td></tr>
+          <tr><td style="font-weight: bold;">Mata Pelajaran</td><td>: ${formData.mapel}</td></tr>
+          <tr><td style="font-weight: bold;">Fase / Kelas</td><td>: ${formData.fase} / ${formData.kelas}</td></tr>
+          <tr><td style="font-weight: bold;">Semester</td><td>: ${formData.semester}</td></tr>
+          <tr><td style="font-weight: bold;">Tahun Pelajaran</td><td>: ${APP_INFO.year}</td></tr>
+          <tr><td style="font-weight: bold;">Alokasi Waktu</td><td>: ${formData.waktu}</td></tr>
+        </table>
+        
+        <div style="margin-top: 100px;">
+          <p style="font-size: 11pt; margin-bottom: 5px;">Disusun Oleh:</p>
+          <div style="font-size: 14pt; font-weight: bold; color: #1e3a8a; border-bottom: 2px solid #1e3a8a; display: inline-block; padding-bottom: 3px; padding-left: 15px; padding-right: 15px;">
+            ${formData.guru}
+          </div>
+        </div>
+      </div>
+
+      <br style="page-break-before:always; clear:both;">
+
+      <!-- MAIN CONTENT -->
+      <div class="section-header">A. Identifikasi Pembelajaran</div>
+      
+      <div class="sub-section-title">1. Identifikasi Peserta Didik</div>
+      <table class="data-table">
+        <tbody>
+          ${Object.entries(rpp.identifikasi_peserta_didik || {}).map(([key, value]) => `
+            <tr>
+              <td style="font-weight: bold; width: 30%; background-color: #f8fafc;">${key.replace(/_/g, ' ').toUpperCase()}</td>
+              <td>${value}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      <div class="sub-section-title">2. Materi Pembelajaran</div>
+      <ul>
+        ${Object.entries(rpp.materi_pembelajaran || {}).map(([key, value]) => `
+          <li class="list-item"><strong>${key.replace(/_/g, ' ').toUpperCase()}:</strong> ${value}</li>
+        `).join('')}
+      </ul>
+
+      <div class="sub-section-title">3. Dimensi Profil Pelajar Pancasila</div>
+      <ul>
+        ${formData.dimensi.map(d => `<li class="list-item">${d}</li>`).join('')}
+      </ul>
+
+      <div class="sub-section-title">4. Capaian & Karakteristik Belajar</div>
+      <p><strong>Capaian Pembelajaran:</strong> ${formData.cp}</p>
+      <p><strong>Karakteristik Siswa:</strong> ${rpp.karakteristik_peserta_didik}</p>
+
+      <br style="page-break-before:always; clear:both;">
+
+      <div class="section-header">B. Desain Pembelajaran</div>
+      <table class="data-table">
+        <tbody>
+          ${Object.entries(rpp.desain_pembelajaran || {}).map(([key, value]) => `
+            <tr>
+              <td style="font-weight: bold; width: 30%; background-color: #eff6ff;">${key.replace(/_/g, ' ').toUpperCase()}</td>
+              <td>${value}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      <div class="section-header">C. Kegiatan Pembelajaran</div>
+      
+      <div class="sub-section-title">1. Kegiatan Pendahuluan</div>
+      <ol>
+        ${(rpp.kegiatan_pendahuluan || []).map(langkah => `<li class="list-item">${langkah}</li>`).join('')}
+      </ol>
+
+      <div class="sub-section-title">2. Kegiatan Inti (Model: ${formData.model})</div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th style="width: 15%;">Sintaks</th>
+            <th style="width: 25%;">Aktivitas Guru</th>
+            <th style="width: 25%;">Aktivitas Peserta Didik</th>
+            <th style="width: 15%;">Media</th>
+            <th style="width: 20%;">Asesmen</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${(rpp.kegiatan_inti || []).map(tahap => `
+            <tr>
+              <td style="font-weight: bold; background-color: #f8fafc; text-align: center;">${tahap.sintaks}</td>
+              <td>${tahap.aktivitas_guru}</td>
+              <td>${tahap.aktivitas_siswa}</td>
+              <td style="font-style: italic;">${tahap.media}</td>
+              <td>${tahap.asesmen}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      <div class="sub-section-title">3. Kegiatan Penutup</div>
+      <table class="split-grid">
+        <tr>
+          <td>
+            <div class="box-remedial">
+              <strong style="color: #991b1b;">Aktivitas Guru:</strong>
+              <ul>
+                ${(rpp.kegiatan_penutup?.aktivitas_guru || []).map(act => `<li class="list-item">${act}</li>`).join('')}
+              </ul>
+            </div>
+          </td>
+          <td>
+            <div class="box-pengayaan">
+              <strong style="color: #065f46;">Aktivitas Peserta Didik:</strong>
+              <ul>
+                ${(rpp.kegiatan_penutup?.aktivitas_siswa || []).map(act => `<li class="list-item">${act}</li>`).join('')}
+              </ul>
+            </div>
+          </td>
+        </tr>
+      </table>
+
+      <br style="page-break-before:always; clear:both;">
+
+      <div class="section-header">D. Asesmen & Tindak Lanjut</div>
+      
+      <div class="sub-section-title">1. Asesmen Pembelajaran</div>
+      <table class="data-table">
+        <tbody>
+          <tr><td style="font-weight: bold; width: 30%; background-color: #f8fafc;">Asesmen Awal</td><td>${rpp.asesmen?.awal}</td></tr>
+          <tr><td style="font-weight: bold; background-color: #f8fafc;">Asesmen Proses (AfL)</td><td>${rpp.asesmen?.proses}</td></tr>
+          <tr><td style="font-weight: bold; background-color: #f8fafc;">Asesmen Akhir (AoL)</td><td>${rpp.asesmen?.akhir}</td></tr>
+          <tr><td style="font-weight: bold; background-color: #f8fafc;">Teknik & Rubrik</td><td>Teknik: ${rpp.asesmen?.teknik}. Rubrik: ${rpp.asesmen?.rubrik}</td></tr>
+          <tr><td style="font-weight: bold; background-color: #f8fafc;">KKTP</td><td>${rpp.asesmen?.kktp}</td></tr>
+        </tbody>
+      </table>
+
+      <div class="sub-section-title">2. Program Tindak Lanjut</div>
+      <table class="split-grid">
+        <tr>
+          <td>
+            <div class="box-remedial">
+              <strong style="color: #991b1b;">Program Remedial:</strong>
+              <ul>
+                ${(rpp.tindak_lanjut?.remedial || []).map(rem => `<li class="list-item">${rem}</li>`).join('')}
+              </ul>
+            </div>
+          </td>
+          <td>
+            <div class="box-pengayaan">
+              <strong style="color: #065f46;">Program Pengayaan:</strong>
+              <ul>
+                ${(rpp.tindak_lanjut?.pengayaan || []).map(peng => `<li class="list-item">${peng}</li>`).join('')}
+              </ul>
+            </div>
+          </td>
+        </tr>
+      </table>
+
+      <!-- TANDATANGAN -->
+      <table class="signature-table">
+        <tr>
+          <td>
+            <p>Mengetahui,<br>Kepala ${APP_INFO.school}</p>
+            <br><br><br>
+            <p><strong>${APP_INFO.principal}</strong><br><span style="font-size: 9pt; color: #64748b;">NIP. ........................................</span></p>
+          </td>
+          <td>
+            <p>Mauponggo, ........................ 2026<br>Guru Mata Pelajaran</p>
+            <br><br><br>
+            <p><strong>${formData.guru}</strong><br><span style="font-size: 9pt; color: #64748b;">NIP. ........................................</span></p>
+          </td>
+        </tr>
+      </table>
+
+      <div class="footer-text">
+        ${APP_INFO.school} | Dibuat oleh: ${APP_INFO.creator} | ${APP_INFO.copyright}
+      </div>
+    `;
+
+    const htmlTail = `</body></html>`;
+    
+    const sourceHTML = htmlHead + htmlBody + htmlTail;
+    const blob = new Blob([sourceHTML], { type: 'application/msword' });
+    const url = URL.createObjectURL(blob);
+    
+    const fileDownload = document.createElement("a");
+    document.body.appendChild(fileDownload);
+    fileDownload.href = url;
+    fileDownload.download = `RPP_${formData.mapel.replace(/\s+/g, '_')}_Kelas_${formData.kelas}_Pembelajaran_Mendalam.doc`;
+    fileDownload.click();
+    
+    document.body.removeChild(fileDownload);
+    URL.revokeObjectURL(url);
+    triggerToast("File Microsoft Word berhasil diunduh.");
+  };
+
+  const handleExportPDF = async () => {
+    if (!generatedData) return;
+    setIsExportingPDF(true);
+    
+    try {
+      if (!window.html2pdf) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+
+      const element = document.getElementById('rpp-document');
+      
+      const opt = {
+        margin:       [15, 10, 15, 10],
+        filename:     `RPP_${formData.mapel}_${formData.kelas}_Pembelajaran_Mendalam.pdf`,
+        image:        { type: 'jpeg', quality: 1 },
+        html2canvas:  { 
+          scale: 2, 
+          useCORS: true, 
+          letterRendering: true,
+          scrollY: 0
+        },
+        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        pagebreak:    { mode: ['css', 'legacy'] } 
+      };
+
+      await window.html2pdf().set(opt).from(element).save();
+      triggerToast("File PDF berhasil dibuat.");
+    } catch (error) {
+      console.error("Error generating PDF:", error);
+      triggerToast("Terjadi kesalahan saat mengekspor PDF.", "error");
+    } finally {
+      setIsExportingPDF(false);
+    }
+  };
+
+  // --- VIEWS ---
+  const renderSidebar = () => (
+    <div className="w-64 bg-slate-900 text-white min-h-screen flex flex-col print:hidden shadow-xl z-10 transition-all duration-300 relative shrink-0">
+      <div className="p-6 border-b border-slate-700 flex flex-col items-center text-center">
+        <div className="bg-blue-600 p-3 rounded-full mb-3 shadow-lg ring-4 ring-slate-800">
+          <Cpu size={32} className="text-white" />
+        </div>
+        <h1 className="text-xl font-bold font-poppins leading-tight">RPP-PM</h1>
+        <p className="text-xs text-blue-300 mt-2 font-medium bg-slate-800 py-1 px-3 rounded-full">{APP_INFO.school}</p>
+      </div>
+      
+      <nav className="flex-1 py-6 px-4 space-y-1.5 overflow-y-auto">
+        {[
+          { id: 'beranda', icon: Home, label: 'Beranda' },
+          { id: 'form', icon: FileText, label: 'Buat RPP' },
+          { id: 'preview', icon: Eye, label: 'Pratinjau RPP', disabled: !generatedData },
+          { id: 'gallery', icon: Globe, label: 'Galeri RPP Publik' },
+          { id: 'template', icon: LayoutTemplate, label: 'Template' },
+          { id: 'settings', icon: Settings, label: 'Pengaturan' },
+          { id: 'guide', icon: HelpCircle, label: 'Panduan' },
+        ].map(item => (
+          <button
+            key={item.id}
+            onClick={() => !item.disabled && setActiveTab(item.id)}
+            disabled={item.disabled}
+            className={`w-full flex items-center px-4 py-2.5 rounded-xl transition-all duration-200 font-medium text-sm ${
+              activeTab === item.id 
+                ? 'bg-blue-600 text-white shadow-md' 
+                : item.disabled 
+                  ? 'text-slate-600 cursor-not-allowed opacity-50' 
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <item.icon size={18} className="mr-3" />
+            {item.label}
+          </button>
+        ))}
+      </nav>
+      
+      <div className="p-4 border-t border-slate-800 text-xs text-slate-400">
+        <div className="mb-2">
+          <div className="flex items-center mb-1 text-slate-300">
+            <User size={14} className="mr-2 text-blue-400" />
+            <span className="font-semibold truncate">{APP_INFO.creator}</span>
+          </div>
+          {user && (
+            <p className="text-[10px] text-slate-500 font-mono break-all bg-slate-950 p-1 rounded mt-1">
+              ID: {user.uid}
+            </p>
+          )}
+        </div>
+        <p className="opacity-70 mt-2">{APP_INFO.copyright}</p>
+      </div>
+    </div>
+  );
+
+  const renderBeranda = () => (
+    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-4xl mx-auto">
+      <div className="bg-white rounded-3xl p-10 shadow-xl border border-slate-100 text-center relative overflow-hidden">
+        <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-blue-600 to-emerald-400"></div>
+        <div className="bg-blue-50 w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-6">
+          <BookOpen size={48} className="text-blue-600" />
+        </div>
+        <h2 className="text-4xl font-extrabold text-slate-800 mb-4 font-poppins">
+          AI Generator Web <br/><span className="text-blue-600">RPP Pembelajaran Mendalam</span>
+        </h2>
+        <p className="text-lg text-slate-600 mb-8 italic font-medium max-w-2xl mx-auto">
+          "Menyusun RPP Profesional, Bermakna, Berkesadaran, dan Menggembirakan secara Otomatis"
+        </p>
+        
+        <div className="grid md:grid-cols-3 gap-6 text-left mb-10">
+          <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition">
+            <CheckCircle2 className="text-emerald-500 mb-3" size={28} />
+            <h3 className="font-bold text-slate-800 mb-2">Otomatis & Cepat</h3>
+            <p className="text-sm text-slate-600">AI menyusun seluruh komponen RPP secara instan hanya dari beberapa input utama.</p>
+          </div>
+          <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition">
+            <School className="text-blue-500 mb-3" size={28} />
+            <h3 className="font-bold text-slate-800 mb-2">Standar BSKAP 46/2025</h3>
+            <p className="text-sm text-slate-600">Struktur dan konten dijamin sesuai dengan regulasi kurikulum terbaru.</p>
+          </div>
+          <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition">
+            <Globe className="text-purple-500 mb-3" size={28} />
+            <h3 className="font-bold text-slate-800 mb-2">Terhubung Jaringan</h3>
+            <p className="text-sm text-slate-600">Bisa diakses banyak orang, disimpan ke awan, dan dibagikan secara instan ke guru lain.</p>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-4 justify-center">
+          <button 
+            onClick={() => setActiveTab('form')}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-4 rounded-full font-bold text-base shadow-lg hover:shadow-xl transition-all flex items-center justify-center"
+          >
+            <FileText className="mr-2" size={20} /> Mulai Buat RPP Baru
+          </button>
+          <button 
+            onClick={() => setActiveTab('gallery')}
+            className="bg-slate-800 hover:bg-slate-900 text-white px-8 py-4 rounded-full font-bold text-base shadow-lg hover:shadow-xl transition-all flex items-center justify-center"
+          >
+            <Globe className="mr-2" size={20} /> Lihat RPP Guru Lain ({publicRPPs.length})
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderForm = () => (
+    <div className="bg-white rounded-3xl p-8 shadow-xl border border-slate-100 max-w-5xl mx-auto animate-in fade-in duration-500">
+      <div className="mb-8 border-b border-slate-100 pb-6">
+        <h2 className="text-2xl font-bold text-slate-800 flex items-center">
+          <FileText className="mr-3 text-blue-600" /> Form Input RPP Utama
+        </h2>
+        <p className="text-slate-500 mt-2">Lengkapi identitas dan komponen kurikulum di bawah ini. AI akan merancang sisanya untuk Anda.</p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-8">
+        <div className="bg-slate-50 p-6 rounded-2xl border border-slate-200">
+          <h3 className="font-bold text-lg text-slate-800 mb-4 flex items-center">
+            <School className="mr-2 text-slate-500" size={20} /> A. Identitas Pembelajaran
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Sekolah (Default)</label>
+              <input type="text" value={APP_INFO.school} disabled className="w-full p-3 bg-slate-200 rounded-xl text-slate-600 border-none cursor-not-allowed" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Tahun Pelajaran</label>
+              <input type="text" value={APP_INFO.year} disabled className="w-full p-3 bg-slate-200 rounded-xl text-slate-600 border-none cursor-not-allowed" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Nama Guru</label>
+              <input type="text" name="guru" required value={formData.guru} onChange={handleInputChange} className="w-full p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition" placeholder="Contoh: Budi Santoso, S.Pd" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Mata Pelajaran</label>
+              <input type="text" name="mapel" required value={formData.mapel} onChange={handleInputChange} className="w-full p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition" placeholder="Contoh: Biologi" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Kelas</label>
+              <select name="kelas" value={formData.kelas} onChange={handleInputChange} className="w-full p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                {['X', 'XI', 'XII'].map(k => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Semester</label>
+              <select name="semester" value={formData.semester} onChange={handleInputChange} className="w-full p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                <option value="Ganjil">Ganjil</option>
+                <option value="Genap">Genap</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Fase</label>
+              <select name="fase" value={formData.fase} onChange={handleInputChange} className="w-full p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none">
+                {['E', 'F'].map(f => <option key={f} value={f}>{f}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Alokasi Waktu</label>
+              <input type="text" name="waktu" required value={formData.waktu} onChange={handleInputChange} className="w-full p-3 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Contoh: 2 x 45 Menit" />
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-blue-50 p-6 rounded-2xl border border-blue-100">
+          <h3 className="font-bold text-lg text-blue-900 mb-4 flex items-center">
+            <BookOpen className="mr-2 text-blue-600" size={20} /> B. Komponen Kurikulum
+          </h3>
+          <div className="space-y-6">
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-2">Capaian Pembelajaran (CP)</label>
+              <textarea name="cp" required value={formData.cp} onChange={handleInputChange} rows="3" className="w-full p-4 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none resize-none" placeholder="Masukkan narasi Capaian Pembelajaran..."></textarea>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-2">Tujuan Pembelajaran (TP)</label>
+              <textarea name="tp" required value={formData.tp} onChange={handleInputChange} rows="3" className="w-full p-4 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none resize-none" placeholder="Masukkan Tujuan Pembelajaran..."></textarea>
+            </div>
+            
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-3">Dimensi Profil Pelajar Pancasila (Pilih 3)</label>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {DIMENSI_PROFIL.map(dimensi => (
+                  <label key={dimensi} className={`flex items-center p-3 rounded-xl border cursor-pointer transition-all ${formData.dimensi.includes(dimensi) ? 'bg-blue-600 border-blue-600 text-white shadow-md' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}>
+                    <input type="checkbox" className="hidden" checked={formData.dimensi.includes(dimensi)} onChange={() => handleCheckboxChange(dimensi)} />
+                    <span className="text-sm font-medium">{dimensi}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-2">Model Pembelajaran</label>
+              <select name="model" value={formData.model} onChange={handleInputChange} className="w-full p-4 bg-white border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-slate-700 font-medium cursor-pointer">
+                {MODEL_PEMBELAJARAN.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-4 pt-4 border-t border-slate-100">
+          <button type="submit" disabled={isGenerating} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-6 py-4 rounded-xl font-bold flex items-center justify-center transition-colors shadow-lg shadow-blue-200 disabled:opacity-70">
+            {isGenerating ? <><RefreshCw className="animate-spin mr-2" /> AI Memproses RPP...</> : <><Cpu className="mr-2" /> Generate RPP</>}
+          </button>
+          <button type="button" onClick={handleReset} className="bg-slate-200 hover:bg-slate-300 text-slate-700 px-6 py-4 rounded-xl font-bold flex items-center transition-colors">
+            <RefreshCw className="mr-2" size={20} /> Reset
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+
+  const renderPreview = () => {
+    if (!generatedData) return null;
+    const rpp = generatedData;
+
+    return (
+      <div className="mx-auto w-full max-w-[210mm]"> 
+        
+        {/* Toolbar */}
+        <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 mb-6 flex flex-wrap justify-between items-center print:hidden sticky top-4 z-20 gap-4">
+          <div className="flex items-center text-slate-800 font-bold text-sm">
+            <CheckCircle2 className="text-emerald-500 mr-2" /> RPP Terbuka
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button 
+              onClick={handleGenerateShareLink} 
+              disabled={isSavingCloud}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-lg font-semibold flex items-center text-sm transition shadow-md disabled:opacity-70"
+            >
+              {isSavingCloud ? (
+                <><RefreshCw size={16} className="mr-1.5 animate-spin" /> Mengunggah...</>
+              ) : (
+                <><Link2 size={16} className="mr-1.5" /> Dapatkan Link Berbagi</>
+              )}
+            </button>
+            <button onClick={handleExportDoc} className="bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 px-3.5 py-2 rounded-lg font-semibold flex items-center text-sm transition">
+              <FileDown size={16} className="mr-1.5" /> Word (.doc)
+            </button>
+            <button 
+              onClick={handleExportPDF} 
+              disabled={isExportingPDF}
+              className="bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 px-3.5 py-2 rounded-lg font-semibold flex items-center text-sm transition disabled:opacity-70"
+            >
+              {isExportingPDF ? (
+                <><RefreshCw size={16} className="mr-1.5 animate-spin" /> Proses...</>
+              ) : (
+                <><FileDown size={16} className="mr-1.5" /> PDF (A4)</>
+              )}
+            </button>
+            <button onClick={handlePrint} className="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3.5 py-2 rounded-lg font-semibold flex items-center text-sm transition">
+              <Printer size={16} className="mr-1.5" /> Cetak
+            </button>
+          </div>
+        </div>
+
+        {/* Document Content */}
+        <div id="rpp-document" className="bg-white shadow-xl border border-slate-200 print:border-none print:shadow-none font-serif text-slate-900 mx-auto w-full text-sm leading-relaxed" style={{ minHeight: '297mm' }}>
+          
+          {/* COVER PAGE */}
+          <div className="h-[297mm] flex flex-col items-center justify-center py-20 px-10 text-center border-b-8 border-blue-900 page-break-after relative">
+            <div className="mb-12">
+               <School size={90} className="text-blue-900 mx-auto mb-6" />
+               <h1 className="text-2xl font-bold uppercase tracking-widest text-blue-900 mb-2">Rencana Pelaksanaan Pembelajaran</h1>
+               <h2 className="text-xl font-bold text-slate-700 mb-8">(RPP)</h2>
+               <div className="inline-block bg-emerald-600 text-white px-5 py-2 rounded-full text-lg font-bold tracking-wide shadow-md">
+                 PEMBELAJARAN MENDALAM
+               </div>
+            </div>
+
+            <div className="w-full max-w-md mx-auto bg-slate-50 border border-slate-300 p-6 rounded-xl shadow-inner mb-16 text-left">
+              <table className="w-full text-base">
+                <tbody>
+                  <tr className="border-b border-slate-200"><td className="py-2 font-semibold w-1/3">Sekolah</td><td className="py-2">: {APP_INFO.school}</td></tr>
+                  <tr className="border-b border-slate-200"><td className="py-2 font-semibold">Mata Pelajaran</td><td className="py-2">: {formData.mapel}</td></tr>
+                  <tr className="border-b border-slate-200"><td className="py-2 font-semibold">Fase / Kelas</td><td className="py-2">: {formData.fase} / {formData.kelas}</td></tr>
+                  <tr className="border-b border-slate-200"><td className="py-2 font-semibold">Semester</td><td className="py-2">: {formData.semester}</td></tr>
+                  <tr className="border-b border-slate-200"><td className="py-2 font-semibold">Tahun Pelajaran</td><td className="py-2">: {APP_INFO.year}</td></tr>
+                  <tr><td className="py-2 font-semibold">Alokasi Waktu</td><td className="py-2">: {formData.waktu}</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="absolute bottom-20 text-center w-full left-0">
+               <p className="text-base mb-1">Disusun Oleh:</p>
+               <h3 className="text-xl font-bold text-blue-900 border-b-2 border-blue-900 inline-block pb-1 px-4">{formData.guru}</h3>
+            </div>
+          </div>
+
+          {/* DOCUMENT BODY */}
+          <div className="px-10 py-12 text-justify">
+            
+            {/* A. IDENTIFIKASI */}
+            <section className="mb-6 page-break-inside-avoid">
+              <h2 className="text-lg font-bold bg-blue-900 text-white px-3 py-1 uppercase mb-4 rounded-r-lg inline-block shadow-sm">A. Identifikasi Pembelajaran</h2>
+              
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 border-b border-slate-300 pb-1">1. Identifikasi Peserta Didik</h3>
+                <table className="w-full border-collapse border border-slate-400 mb-3 text-sm">
+                  <tbody>
+                    {Object.entries(rpp.identifikasi_peserta_didik || {}).map(([key, value]) => (
+                      <tr key={key}>
+                        <td className="border border-slate-400 p-2 font-semibold bg-slate-100 w-1/4 capitalize">{key.replace(/_/g, ' ')}</td>
+                        <td className="border border-slate-400 p-2">{value}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 border-b border-slate-300 pb-1">2. Materi Pembelajaran</h3>
+                <ul className="list-disc pl-5 space-y-1">
+                  {Object.entries(rpp.materi_pembelajaran || {}).map(([key, value]) => (
+                    <li key={key}><strong className="capitalize">{key.replace(/_/g, ' ')}:</strong> {value}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 border-b border-slate-300 pb-1">3. Dimensi Profil Pelajar Pancasila</h3>
+                <ul className="list-disc pl-5">
+                  {formData.dimensi.map((d, i) => <li key={i}>{d}</li>)}
+                </ul>
+              </div>
+
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 border-b border-slate-300 pb-1">4. Capaian & Karakteristik Belajar</h3>
+                <p className="mb-1"><strong>Capaian Pembelajaran:</strong> {formData.cp}</p>
+                <p><strong>Karakteristik Siswa:</strong> {rpp.karakteristik_peserta_didik}</p>
+              </div>
+            </section>
+
+            {/* B. DESAIN PEMBELAJARAN */}
+            <section className="mb-6 page-break-before">
+              <h2 className="text-lg font-bold bg-blue-900 text-white px-3 py-1 uppercase mb-4 rounded-r-lg inline-block shadow-sm">B. Desain Pembelajaran</h2>
+              <table className="w-full border-collapse border border-slate-400 mb-4 text-sm">
+                <tbody>
+                  {Object.entries(rpp.desain_pembelajaran || {}).map(([key, value]) => (
+                    <tr key={key}>
+                      <td className="border border-slate-400 p-2 font-semibold bg-blue-50 w-1/4 capitalize align-top">{key.replace(/_/g, ' ')}</td>
+                      <td className="border border-slate-400 p-2 align-top">{value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+
+            {/* C. KEGIATAN PEMBELAJARAN */}
+            <section className="mb-6">
+              <h2 className="text-lg font-bold bg-blue-900 text-white px-3 py-1 uppercase mb-4 rounded-r-lg inline-block shadow-sm">C. Kegiatan Pembelajaran</h2>
+              
+              {/* Pendahuluan */}
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 bg-slate-100 p-1.5 border-l-4 border-blue-500">1. Kegiatan Pendahuluan</h3>
+                <ol className="list-decimal pl-6 space-y-1">
+                  {(rpp.kegiatan_pendahuluan || []).map((langkah, idx) => (
+                    <li key={idx}>{langkah}</li>
+                  ))}
+                </ol>
+              </div>
+
+              {/* Inti */}
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 bg-slate-100 p-1.5 border-l-4 border-blue-500">2. Kegiatan Inti (Model: {formData.model})</h3>
+                <table className="w-full border-collapse border border-slate-400 text-xs">
+                  <thead>
+                    <tr className="bg-blue-100">
+                      <th className="border border-slate-400 p-1.5">Sintaks</th>
+                      <th className="border border-slate-400 p-1.5">Aktivitas Guru</th>
+                      <th className="border border-slate-400 p-1.5">Aktivitas Peserta Didik</th>
+                      <th className="border border-slate-400 p-1.5">Media</th>
+                      <th className="border border-slate-400 p-1.5">Asesmen</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(rpp.kegiatan_inti || []).map((tahap, idx) => (
+                      <tr key={idx}>
+                        <td className="border border-slate-400 p-1.5 font-bold text-center bg-slate-50">{tahap.sintaks}</td>
+                        <td className="border border-slate-400 p-1.5">{tahap.aktivitas_guru}</td>
+                        <td className="border border-slate-400 p-1.5">{tahap.aktivitas_siswa}</td>
+                        <td className="border border-slate-400 p-1.5 italic">{tahap.media}</td>
+                        <td className="border border-slate-400 p-1.5 text-slate-700">{tahap.asesmen}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Penutup */}
+              <div className="mb-5 page-break-inside-avoid">
+                <h3 className="text-base font-bold text-blue-800 mb-2 bg-slate-100 p-1.5 border-l-4 border-blue-500">3. Kegiatan Penutup</h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="border border-slate-300 p-3 rounded bg-slate-50">
+                    <h4 className="font-bold mb-1">Aktivitas Guru:</h4>
+                    <ul className="list-disc pl-4 text-xs space-y-1">
+                      {(rpp.kegiatan_penutup?.aktivitas_guru || []).map((act, i) => <li key={i}>{act}</li>)}
+                    </ul>
+                  </div>
+                  <div className="border border-slate-300 p-3 rounded bg-blue-50">
+                    <h4 className="font-bold mb-1">Aktivitas Peserta Didik:</h4>
+                    <ul className="list-disc pl-4 text-xs space-y-1">
+                      {(rpp.kegiatan_penutup?.aktivitas_siswa || []).map((act, i) => <li key={i}>{act}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* D. ASESMEN & TINDAK LANJUT */}
+            <section className="mb-10 page-break-before">
+              <h2 className="text-lg font-bold bg-blue-900 text-white px-3 py-1 uppercase mb-4 rounded-r-lg inline-block shadow-sm">D. Asesmen & Tindak Lanjut</h2>
+              
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 border-b border-slate-300 pb-1">1. Asesmen Pembelajaran</h3>
+                <table className="w-full border-collapse border border-slate-400 mb-3 text-sm">
+                  <tbody>
+                    <tr><td className="border border-slate-400 p-2 font-semibold bg-slate-100 w-1/4">Asesmen Awal</td><td className="border border-slate-400 p-2">{rpp.asesmen?.awal}</td></tr>
+                    <tr><td className="border border-slate-400 p-2 font-semibold bg-slate-100">Asesmen Proses (AfL)</td><td className="border border-slate-400 p-2">{rpp.asesmen?.proses}</td></tr>
+                    <tr><td className="border border-slate-400 p-2 font-semibold bg-slate-100">Asesmen Akhir (AoL)</td><td className="border border-slate-400 p-2">{rpp.asesmen?.akhir}</td></tr>
+                    <tr><td className="border border-slate-400 p-2 font-semibold bg-slate-100">Teknik & Rubrik</td><td className="border border-slate-400 p-2">Teknik: {rpp.asesmen?.teknik}. Rubrik: {rpp.asesmen?.rubrik}</td></tr>
+                    <tr><td className="border border-slate-400 p-2 font-semibold bg-slate-100">KKTP</td><td className="border border-slate-400 p-2">{rpp.asesmen?.kktp}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mb-5">
+                <h3 className="text-base font-bold text-blue-800 mb-2 border-b border-slate-300 pb-1">2. Program Tindak Lanjut</h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="border border-red-200 p-3 rounded bg-red-50">
+                    <h4 className="font-bold text-red-800 mb-1">Program Remedial:</h4>
+                    <ul className="list-disc pl-4 text-xs space-y-1">
+                      {(rpp.tindak_lanjut?.remedial || []).map((rem, i) => <li key={i}>{rem}</li>)}
+                    </ul>
+                  </div>
+                  <div className="border border-emerald-200 p-3 rounded bg-emerald-50">
+                    <h4 className="font-bold text-emerald-800 mb-1">Program Pengayaan:</h4>
+                    <ul className="list-disc pl-4 text-xs space-y-1">
+                      {(rpp.tindak_lanjut?.pengayaan || []).map((peng, i) => <li key={i}>{peng}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* SIGNATURE SECTION */}
+            <div className="mt-12 pt-6 flex justify-between px-8 text-center page-break-inside-avoid">
+               <div>
+                  <p className="mb-16">Mengetahui,<br/>Kepala {APP_INFO.school}</p>
+                  <p className="font-bold text-slate-800 border-b border-slate-800 inline-block px-2">{APP_INFO.principal}</p>
+                  <p className="text-xs">NIP. ........................................</p>
+               </div>
+               <div>
+                  <p className="mb-16">Mauponggo, ........................ 2026<br/>Guru Mata Pelajaran</p>
+                  <p className="font-bold text-slate-800 border-b border-slate-800 inline-block px-2">{formData.guru}</p>
+                  <p className="text-xs">NIP. ........................................</p>
+               </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderGallery = () => (
+    <div className="max-w-5xl mx-auto animate-in fade-in duration-500">
+      <div className="bg-white rounded-3xl p-8 shadow-xl border border-slate-100">
+        <div className="mb-6 border-b border-slate-100 pb-5">
+          <h2 className="text-2xl font-bold text-slate-800 flex items-center">
+            <Globe className="mr-3 text-emerald-600" /> Galeri RPP Pembelajaran Mendalam Publik
+          </h2>
+          <p className="text-slate-500 mt-2">Daftar RPP yang dibagikan secara real-time oleh para guru SMAN 1 Mauponggo. Anda dapat membuka, mencetak, atau menyunting kembali.</p>
+        </div>
+
+        {publicRPPs.length === 0 ? (
+          <div className="text-center py-16 text-slate-500">
+            <Globe className="mx-auto mb-4 opacity-30 text-emerald-500 animate-pulse" size={56} />
+            <h3 className="font-bold text-lg mb-1">Belum ada RPP Publik</h3>
+            <p className="text-sm">Jadilah yang pertama untuk mempublikasikan RPP Pembelajaran Mendalam di sini!</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {publicRPPs.map((rpp) => (
+              <div key={rpp.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-5 hover:shadow-md transition flex flex-col justify-between">
+                <div>
+                  <div className="flex justify-between items-start mb-3">
+                    <span className="text-xs bg-blue-100 text-blue-800 font-bold px-2.5 py-1 rounded-full uppercase">Kelas {rpp.kelas}</span>
+                    <span className="text-xs text-slate-500">{new Date(rpp.createdAt).toLocaleDateString('id-ID')}</span>
+                  </div>
+                  <h3 className="font-bold text-lg text-slate-800 mb-1">{rpp.mapel}</h3>
+                  <p className="text-xs text-slate-600 mb-3 font-medium">Model: {rpp.model}</p>
+                  <p className="text-sm text-slate-700 italic border-l-2 border-emerald-500 pl-2.5 mb-4">" {rpp.formData.tp.substring(0, 100)}... "</p>
+                </div>
+                
+                <div className="flex items-center justify-between border-t border-slate-200 pt-3 mt-2 text-xs">
+                  <div className="text-slate-600">
+                    Oleh: <strong className="text-slate-800">{rpp.authorName}</strong>
+                  </div>
+                  <div className="flex gap-2">
+                    <button 
+                      onClick={() => {
+                        const generatedLink = `${window.location.origin}${window.location.pathname}?share=${rpp.id}`;
+                        setShareLink(generatedLink);
+                        setShowShareModal(true);
+                      }}
+                      className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-1.5 px-2.5 rounded-lg flex items-center transition"
+                      title="Salin Tautan"
+                    >
+                      <Share2 size={14} />
+                    </button>
+                    <button 
+                      onClick={() => handleLoadRPP(rpp)}
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-1.5 px-3 rounded-lg flex items-center transition"
+                    >
+                      Buka RPP <ArrowRight size={14} className="ml-1" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen bg-slate-100 font-sans overflow-hidden">
+      <style dangerouslySetInnerHTML={{__html: `
+        @import url('https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,300;0,400;0,600;0,700;1,400&display=swap');
+        .font-poppins { font-family: 'Poppins', sans-serif; }
+        .page-break-after { page-break-after: always; break-after: page; }
+        .page-break-before { page-break-before: always; break-before: page; }
+        .page-break-inside-avoid { page-break-inside: avoid; break-inside: avoid; }
+        
+        @media print {
+          @page { size: A4 portrait; margin: 15mm 10mm; }
+          body { background: white; -webkit-print-color-adjust: exact; }
+          .print\\:hidden { display: none !important; }
+          .print\\:border-none { border: none !important; }
+          .print\\:shadow-none { box-shadow: none !important; }
+        }
+      `}} />
+
+      {/* DEEP LINK LOADING SCREEN */}
+      {isLoadingShared && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex flex-col items-center justify-center text-white">
+          <div className="bg-slate-900 border border-slate-800 p-8 rounded-3xl text-center shadow-2xl max-w-sm">
+            <RefreshCw className="animate-spin text-blue-500 mx-auto mb-4" size={48} />
+            <h3 className="text-xl font-bold font-poppins mb-2">Mengunduh RPP</h3>
+            <p className="text-slate-400 text-sm">Menyiapkan dokumen Pembelajaran Mendalam kustom dari tautan aman...</p>
+          </div>
+        </div>
+      )}
+
+      {/* SHARE MODAL */}
+      {showShareModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 shadow-2xl max-w-lg w-full border border-slate-100 animate-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-4">
+              <h3 className="text-lg font-bold text-slate-800 flex items-center">
+                <Link2 className="text-emerald-500 mr-2" /> Bagikan RPP Bersama
+              </h3>
+              <button onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X size={20} />
+              </button>
+            </div>
+            
+            <p className="text-slate-600 text-sm mb-4">
+              Salin tautan di bawah ini dan kirimkan ke rekan guru Anda melalui WhatsApp, Email, atau media sosial. Mereka akan diarahkan langsung ke halaman RPP ini.
+            </p>
+
+            <div className="flex gap-2 items-center bg-slate-50 border border-slate-200 p-3 rounded-2xl mb-6">
+              <input 
+                type="text" 
+                readOnly 
+                value={shareLink} 
+                className="bg-transparent border-none text-xs text-slate-700 font-mono flex-1 outline-none select-all"
+              />
+              <button 
+                onClick={handleCopyLink}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold p-2.5 rounded-xl transition flex items-center shrink-0"
+                title="Salin ke Clipboard"
+              >
+                <Copy size={16} />
+              </button>
+            </div>
+
+            <div className="flex justify-end">
+              <button 
+                onClick={() => setShowShareModal(false)}
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-5 py-2.5 rounded-xl font-bold text-sm transition"
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOM TOAST SYSTEM */}
+      {toast.show && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-slate-700 max-w-sm flex items-center gap-3 animate-in fade-in slide-in-from-bottom-5 duration-300">
+          <div className="text-blue-400">
+            {toast.type === 'error' ? <AlertCircle className="text-red-500" /> : <Info />}
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-left">{toast.message}</p>
+          </div>
+          <button onClick={() => setToast(prev => ({ ...prev, show: false }))} className="text-slate-400 hover:text-white">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {renderSidebar()}
+      
+      <div className="flex-1 overflow-y-auto print:overflow-visible flex flex-col">
+        <header className="bg-white border-b border-slate-200 px-8 py-4 flex justify-between items-center sticky top-0 z-30 print:hidden shadow-sm shrink-0">
+          <div className="flex items-center text-slate-700">
+            <span className="text-blue-600 mr-2"><BookOpen size={24} /></span>
+            <span className="font-bold font-poppins text-lg">{APP_INFO.name}</span>
+          </div>
+          <div className="flex items-center space-x-4">
+            <span className="text-sm text-slate-500 font-medium px-3 py-1 bg-slate-100 rounded-full">{APP_INFO.year}</span>
+            <div className="w-10 h-10 bg-gradient-to-tr from-blue-600 to-emerald-400 rounded-full flex items-center justify-center text-white font-bold shadow-md">
+              SD
+            </div>
+          </div>
+        </header>
+
+        <main className="p-8 pb-20 print:p-0 flex-1">
+          {activeTab === 'beranda' && renderBeranda()}
+          {activeTab === 'form' && renderForm()}
+          {activeTab === 'preview' && renderPreview()}
+          {activeTab === 'gallery' && renderGallery()}
+          
+          {['template', 'settings', 'guide'].includes(activeTab) && (
+            <div className="text-center py-20 text-slate-500 animate-in fade-in">
+              <Settings size={48} className="mx-auto mb-4 opacity-50 text-blue-400" />
+              <h2 className="text-2xl font-bold mb-2">Fitur Segera Hadir</h2>
+              <p>Modul {activeTab} sedang dalam tahap pengembangan untuk pembaruan berikutnya.</p>
+              <button onClick={() => setActiveTab('beranda')} className="mt-6 text-blue-600 font-semibold hover:underline">Kembali ke Beranda</button>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+```
